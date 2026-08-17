@@ -2,8 +2,13 @@
 // time and collects one result per piece.
 //
 // The arrangement is: start one goroutine per piece, wait for all of them, then read
-// what they left behind. The results are sorted by name before they are handed back,
-// so what a caller sees does not depend on which goroutine happened to finish first.
+// what they left behind. That order only works because the channel they report on has
+// room for every piece up front - a send into a channel with room does not wait for
+// anybody, so every goroutine can finish and the wait can come back. Give the channel
+// no room and the same arrangement stops dead: the first send waits for a reader,
+// the reader is on the other side of a wait that is waiting for the sender, and
+// nothing moves again. The results are sorted by name before they are handed back, so
+// what a caller sees does not depend on which goroutine happened to finish first.
 package fanout
 
 import (
@@ -35,11 +40,15 @@ func (p Piece) Ok() bool {
 }
 
 // Run runs every job at once and hands back one piece per job, sorted by name.
+//
+// The channel is given room for every piece before any goroutine starts, so no send
+// ever waits; that is what makes it safe to wait for all the goroutines first and
+// read afterwards.
 func Run(jobs []Job) []Piece {
 	if len(jobs) == 0 {
 		return nil
 	}
-	pieces := make(chan Piece)
+	pieces := make(chan Piece, len(jobs))
 	var wg sync.WaitGroup
 	for _, job := range jobs {
 		wg.Add(1)
